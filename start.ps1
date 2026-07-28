@@ -1,4 +1,4 @@
-# Ovanllama Windows launcher
+﻿# Ovanllama Windows launcher
 # Usage: powershell -ExecutionPolicy Bypass -File .\start.ps1
 
 $ErrorActionPreference = "Stop"
@@ -26,7 +26,7 @@ if (Test-Command "ollama") {
     try {
         $null = Invoke-WebRequest -Uri "http://127.0.0.1:11434/api/tags" -UseBasicParsing -TimeoutSec 2
     } catch {
-        Write-Host "Ollama is not responding — starting ollama serve..."
+        Write-Host "Ollama is not responding - starting ollama serve..."
         Start-Process "ollama" -ArgumentList "serve" -WindowStyle Hidden -ErrorAction SilentlyContinue | Out-Null
         Start-Sleep -Seconds 2
     }

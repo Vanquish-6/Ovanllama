@@ -1,4 +1,4 @@
-# Ovanllama Windows setup
+﻿# Ovanllama Windows setup
 # Usage: powershell -ExecutionPolicy Bypass -File .\setup.ps1
 
 $ErrorActionPreference = "Stop"
@@ -39,12 +39,13 @@ if (Test-Command "ollama") {
     $ollamaOk = $true
     Write-Host "Ollama is installed."
 } else {
-    Write-Host "Ollama not found — installing via winget..." -ForegroundColor Yellow
+    Write-Host "Ollama not found - installing via winget..." -ForegroundColor Yellow
     if (Test-Command "winget") {
         try {
             winget install --id Ollama.Ollama -e --accept-package-agreements --accept-source-agreements
-            $env:Path = [System.Environment]::GetEnvironmentVariable("Path", "Machine") + ";" +
-                        [System.Environment]::GetEnvironmentVariable("Path", "User")
+            $machinePath = [System.Environment]::GetEnvironmentVariable("Path", "Machine")
+            $userPath = [System.Environment]::GetEnvironmentVariable("Path", "User")
+            $env:Path = "$machinePath;$userPath"
             if (Test-Command "ollama") { $ollamaOk = $true }
         } catch {
             Write-Host "winget install failed: $_" -ForegroundColor Red
@@ -72,11 +73,19 @@ if (-not (Test-Path ".venv")) {
     & $python -m venv .venv
 }
 
-$pip = Join-Path $PSScriptRoot ".venv\Scripts\pip.exe"
+$pythonExe = Join-Path $PSScriptRoot ".venv\Scripts\python.exe"
+if (-not (Test-Path $pythonExe)) {
+    Write-Host "Virtual environment looks broken. Recreating..." -ForegroundColor Yellow
+    Remove-Item -Recurse -Force ".venv"
+    & $python -m venv .venv
+    $pythonExe = Join-Path $PSScriptRoot ".venv\Scripts\python.exe"
+}
 
 Write-Host "Installing Python packages..."
-& $pip install --upgrade pip | Out-Null
-& $pip install -r requirements.txt
+& $pythonExe -m pip install --upgrade pip
+if ($LASTEXITCODE -ne 0) { throw "pip upgrade failed" }
+& $pythonExe -m pip install -r requirements.txt
+if ($LASTEXITCODE -ne 0) { throw "pip install failed" }
 
 if (-not (Test-Path ".env")) {
     Copy-Item ".env.example" ".env"
@@ -86,10 +95,10 @@ if (-not (Test-Path ".env")) {
 # --- Hardware + model ---
 Write-Host ""
 Write-Host "Select hardware profile:" -ForegroundColor Cyan
-Write-Host "  1) cpu       — CPU / limited GPU"
-Write-Host "  2) light     — 8–16 GB RAM laptop"
-Write-Host "  3) balanced  — standard PC / GPU  [default]"
-Write-Host "  4) heavy     — high-end GPU"
+Write-Host "  1) cpu       - CPU / limited GPU"
+Write-Host "  2) light     - 8-16 GB RAM laptop"
+Write-Host "  3) balanced  - standard PC / GPU  [default]"
+Write-Host "  4) heavy     - high-end GPU"
 $hwChoice = Read-Host "Choice (1/2/3/4)"
 $profile = "balanced"
 switch ($hwChoice) {
@@ -126,19 +135,20 @@ if ($useChoice -ne "3") {
 }
 
 $envText = Get-Content ".env" -Raw
+if ($null -eq $envText) { $envText = "" }
 if ($envText -match "HARDWARE_PROFILE=") {
     $envText = $envText -replace "HARDWARE_PROFILE=.*", "HARDWARE_PROFILE=$profile"
 } else {
-    $envText += "`nHARDWARE_PROFILE=$profile`n"
+    $envText = $envText.TrimEnd() + "`r`nHARDWARE_PROFILE=$profile`r`n"
 }
 if ($model) {
     if ($envText -match "DEFAULT_MODEL=") {
         $envText = $envText -replace "DEFAULT_MODEL=.*", "DEFAULT_MODEL=$model"
     } else {
-        $envText += "`nDEFAULT_MODEL=$model`n"
+        $envText = $envText.TrimEnd() + "`r`nDEFAULT_MODEL=$model`r`n"
     }
 }
-Set-Content -Path ".env" -Value $envText -NoNewline
+Set-Content -Path ".env" -Value $envText -NoNewline -Encoding utf8
 Write-Host "Hardware profile: $profile"
 
 if ($model) {
@@ -147,11 +157,16 @@ if ($model) {
         Write-Host "Small models are intended for CPU inference." -ForegroundColor DarkGray
     }
     ollama pull $model
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "Model pull failed. You can retry later from the UI or with:" -ForegroundColor Yellow
+        Write-Host "  ollama pull $model"
+    }
 }
 
 Write-Host ""
 Write-Host "Setup complete." -ForegroundColor Green
 Write-Host "Start with:  powershell -ExecutionPolicy Bypass -File .\start.ps1"
+Write-Host "Or double-click start.bat"
 Write-Host "UI: http://127.0.0.1:7860"
 Write-Host ""
 $launch = Read-Host "Start Ovanllama now? (Y/n)"

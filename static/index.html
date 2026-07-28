@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Ovanllama</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400&family=IBM+Plex+Mono:wght@400;500&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="/static/styles.css" />
+  </head>
+  <body>
+    <div class="app">
+      <aside class="sidebar">
+        <header class="brand">
+          <div class="mark" aria-hidden="true"></div>
+          <div>
+            <h1>Ovanllama</h1>
+            <p>Local chat, coding &amp; agents</p>
+          </div>
+        </header>
+
+        <section class="panel">
+          <div class="row between">
+            <span class="label">Ollama</span>
+            <span id="ollama-pill" class="pill offline">checking…</span>
+          </div>
+          <p id="ollama-hint" class="hint">Checking Ollama status…</p>
+        </section>
+
+        <section class="panel" id="hardware-panel">
+          <div class="row between">
+            <span class="label">Hardware</span>
+            <span id="ram-pill" class="pill soft">…</span>
+          </div>
+          <p id="hardware-blurb" class="hint">Detecting…</p>
+          <div class="tips" id="hardware-tips"></div>
+        </section>
+
+        <section class="panel">
+          <span class="label">Mode</span>
+          <div class="mode-row" id="mode-row"></div>
+        </section>
+
+        <section class="panel">
+          <label class="label" for="provider">Provider</label>
+          <select id="provider"></select>
+        </section>
+
+        <section class="panel" id="local-models-panel">
+          <div class="row between">
+            <span class="label">Local model</span>
+            <button type="button" id="refresh-models" class="linkish">Refresh</button>
+          </div>
+          <select id="model"></select>
+          <div class="filter-row">
+            <button type="button" class="chip active" data-filter="suggested">Suggested</button>
+            <button type="button" class="chip" data-filter="coding">Coding</button>
+            <button type="button" class="chip" data-filter="all">All</button>
+          </div>
+          <div class="curated" id="curated"></div>
+          <div class="pull-row">
+            <input id="custom-model" type="text" placeholder="or type a model name" />
+            <button type="button" id="pull-btn">Pull</button>
+          </div>
+          <pre id="pull-log" class="pull-log" hidden></pre>
+        </section>
+
+        <section class="panel" id="cloud-model-panel" hidden>
+          <label class="label" for="cloud-model">Cloud model</label>
+          <input id="cloud-model" type="text" />
+          <p class="hint">Uses the API key configured in Settings.</p>
+        </section>
+
+        <nav class="nav">
+          <button type="button" class="nav-btn active" data-view="chat">Chat</button>
+          <button type="button" class="nav-btn" data-view="settings">Settings</button>
+        </nav>
+      </aside>
+
+      <main class="main">
+        <section id="view-chat" class="view active">
+          <div id="mode-banner" class="mode-banner"></div>
+          <div id="messages" class="messages" aria-live="polite"></div>
+          <form id="chat-form" class="composer">
+            <textarea
+              id="prompt"
+              rows="1"
+              placeholder="Message… (Enter to send, Shift+Enter for newline)"
+            ></textarea>
+            <div class="composer-actions">
+              <button type="button" id="clear-chat" class="ghost">Clear</button>
+              <button type="submit" id="send-btn">Send</button>
+            </div>
+          </form>
+        </section>
+
+        <section id="view-settings" class="view">
+          <div class="settings">
+            <h2>Settings</h2>
+            <p class="lede">
+              Optional cloud provider keys for OpenAI, Anthropic, and Gemini.
+              Stored only in the local <code>.env</code> file.
+            </p>
+
+            <label>
+              Hardware profile
+              <select id="hardware-profile"></select>
+              <span class="hint">Controls model suggestions and context size for constrained hosts.</span>
+            </label>
+
+            <h3>API keys</h3>
+            <label>
+              OpenAI
+              <input id="key-openai" type="password" placeholder="sk-…" autocomplete="off" />
+              <span id="openai-status" class="hint"></span>
+            </label>
+            <label>
+              Anthropic
+              <input id="key-anthropic" type="password" placeholder="sk-ant-…" autocomplete="off" />
+              <span id="anthropic-status" class="hint"></span>
+            </label>
+            <label>
+              Google Gemini
+              <input id="key-google" type="password" placeholder="AIza…" autocomplete="off" />
+              <span id="google-status" class="hint"></span>
+            </label>
+
+            <label>
+              Default local model
+              <input id="default-model" type="text" placeholder="qwen2.5-coder:3b" />
+            </label>
+
+            <div class="settings-actions">
+              <button type="button" id="save-keys">Save</button>
+              <span id="save-status" class="hint"></span>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+    <script src="/static/app.js"></script>
+  </body>
+</html>

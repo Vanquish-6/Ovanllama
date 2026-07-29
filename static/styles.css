@@ -62,6 +62,130 @@ button {
   border-right: 1px solid var(--line);
   background: rgba(15, 20, 18, 0.72);
   backdrop-filter: blur(10px);
+  max-height: 100vh;
+  overflow: auto;
+}
+
+.history-panel {
+  min-height: 120px;
+}
+
+.history-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 220px;
+  overflow: auto;
+}
+
+.history-empty {
+  color: var(--muted);
+  font-size: 0.82rem;
+  padding: 4px 2px;
+}
+
+.history-item {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 4px 8px;
+  text-align: left;
+  border: 1px solid var(--line);
+  background: rgba(10, 14, 12, 0.35);
+  border-radius: 10px;
+  padding: 8px 10px;
+  color: inherit;
+}
+
+.history-item:hover {
+  border-color: rgba(127, 211, 154, 0.4);
+}
+
+.history-item.active {
+  border-color: rgba(127, 211, 154, 0.55);
+  background: rgba(63, 143, 92, 0.16);
+}
+
+.history-item .htitle {
+  font-size: 0.86rem;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.history-item .hmeta {
+  grid-column: 1 / -1;
+  color: var(--muted);
+  font-size: 0.72rem;
+}
+
+.history-item .hdel {
+  grid-row: 1;
+  grid-column: 2;
+  align-self: start;
+  background: transparent;
+  border: none;
+  color: var(--muted);
+  padding: 0 2px;
+  font-size: 0.85rem;
+  line-height: 1;
+}
+
+.history-item .hdel:hover {
+  color: var(--danger);
+}
+
+.chat-toolbar {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 18px 28px 0;
+  border-bottom: 1px solid transparent;
+}
+
+.chat-title-wrap {
+  min-width: 0;
+  flex: 1;
+}
+
+.chat-title {
+  width: 100%;
+  border: none;
+  background: transparent;
+  padding: 0;
+  font-size: 1.15rem;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  color: var(--text);
+  outline: none;
+}
+
+.chat-title:focus {
+  box-shadow: none;
+  border-bottom: 1px solid rgba(127, 211, 154, 0.45);
+  border-radius: 0;
+}
+
+.mode-banner {
+  padding: 4px 0 0;
+  color: var(--muted);
+  font-size: 0.86rem;
+}
+
+.chat-toolbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+@media (max-width: 860px) {
+  .chat-toolbar {
+    flex-direction: column;
+    padding-left: 16px;
+    padding-right: 16px;
+  }
 }
 
 .brand {
@@ -499,12 +623,6 @@ button.ghost,
   border-color: rgba(127, 211, 154, 0.45);
   color: var(--accent);
   background: rgba(63, 143, 92, 0.15);
-}
-
-.mode-banner {
-  padding: 10px 28px 0;
-  color: var(--muted);
-  font-size: 0.86rem;
 }
 
 .mode-banner strong {

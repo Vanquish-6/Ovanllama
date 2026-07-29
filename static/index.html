@@ -23,6 +23,14 @@
           </div>
         </header>
 
+        <section class="panel history-panel">
+          <div class="row between">
+            <span class="label">History</span>
+            <button type="button" id="new-chat" class="linkish">New</button>
+          </div>
+          <div id="history-list" class="history-list"></div>
+        </section>
+
         <section class="panel">
           <div class="row between">
             <span class="label">Ollama</span>
@@ -83,7 +91,27 @@
 
       <main class="main">
         <section id="view-chat" class="view active">
-          <div id="mode-banner" class="mode-banner"></div>
+          <div class="chat-toolbar">
+            <div class="chat-title-wrap">
+              <input
+                id="chat-title"
+                class="chat-title"
+                type="text"
+                placeholder="New conversation"
+                maxlength="120"
+              />
+              <div id="mode-banner" class="mode-banner"></div>
+            </div>
+            <div class="chat-toolbar-actions">
+              <span id="save-indicator" class="hint"></span>
+              <button type="button" id="export-chat" class="ghost" title="Export markdown">
+                Export
+              </button>
+              <button type="button" id="delete-chat" class="ghost" title="Delete conversation">
+                Delete
+              </button>
+            </div>
+          </div>
           <div id="messages" class="messages" aria-live="polite"></div>
           <form id="chat-form" class="composer">
             <textarea
@@ -103,7 +131,8 @@
             <h2>Settings</h2>
             <p class="lede">
               Optional cloud provider keys for OpenAI, Anthropic, and Gemini.
-              Stored only in the local <code>.env</code> file.
+              Stored only in the local <code>.env</code> file. Conversations are saved under
+              <code>data/conversations/</code>.
             </p>
 
             <label>

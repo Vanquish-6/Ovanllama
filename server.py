@@ -23,12 +23,19 @@ from agents import (
     suggest_profile,
     system_for_mode,
 )
+from storage import (
+    delete_conversation,
+    export_conversation,
+    get_conversation,
+    list_conversations,
+    save_conversation,
+)
 
 ROOT = Path(__file__).resolve().parent
 ENV_PATH = ROOT / ".env"
 load_dotenv(ENV_PATH)
 
-app = FastAPI(title="Ovanllama", version="1.1.0")
+app = FastAPI(title="Ovanllama", version="1.2.0")
 static_dir = ROOT / "static"
 app.mount("/static", StaticFiles(directory=static_dir), name="static")
 
@@ -125,9 +132,81 @@ class KeysUpdate(BaseModel):
     hardware_profile: str | None = None
 
 
+class StoredMessage(BaseModel):
+    role: Literal["system", "user", "assistant"]
+    content: str
+    agent: str | None = None
+    agent_name: str | None = None
+    error: bool = False
+
+
+class ConversationSave(BaseModel):
+    id: str | None = None
+    title: str | None = None
+    mode: ModeName = "chat"
+    provider: ProviderName = "ollama"
+    model: str = ""
+    messages: list[StoredMessage] = Field(default_factory=list)
+
+
 @app.get("/")
 async def index() -> FileResponse:
     return FileResponse(static_dir / "index.html")
+
+
+@app.get("/api/conversations")
+async def conversations_list() -> dict[str, Any]:
+    return {"conversations": list_conversations()}
+
+
+@app.get("/api/conversations/{conv_id}")
+async def conversations_get(conv_id: str) -> dict[str, Any]:
+    try:
+        data = get_conversation(conv_id)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    if not data:
+        raise HTTPException(404, "Conversation not found")
+    return data
+
+
+@app.put("/api/conversations/{conv_id}")
+async def conversations_put(conv_id: str, body: ConversationSave) -> dict[str, Any]:
+    payload = body.model_dump()
+    payload["id"] = conv_id
+    try:
+        return save_conversation(payload)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.post("/api/conversations")
+async def conversations_create(body: ConversationSave) -> dict[str, Any]:
+    try:
+        return save_conversation(body.model_dump())
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.delete("/api/conversations/{conv_id}")
+async def conversations_delete(conv_id: str) -> dict[str, str]:
+    try:
+        ok = delete_conversation(conv_id)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    if not ok:
+        raise HTTPException(404, "Conversation not found")
+    return {"ok": "true"}
+
+
+@app.post("/api/conversations/{conv_id}/export")
+async def conversations_export(conv_id: str) -> dict[str, Any]:
+    try:
+        return export_conversation(conv_id)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    except FileNotFoundError as exc:
+        raise HTTPException(404, "Conversation not found") from exc
 
 
 @app.get("/api/status")

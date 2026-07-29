@@ -4,11 +4,13 @@ Local LLM workstation for Windows: Ollama-backed models, a lightweight web UI, c
 
 ## Features
 
-- **Chat** — general-purpose conversation
-- **Coding** — code generation, debugging, and refactoring
-- **Team** — multi-agent flow: Planner → Coder → Reviewer
-- **Hardware profiles** — recommends model sizes for CPU-only through high-VRAM hosts
-- **Cloud providers** — optional API keys for OpenAI, Anthropic, and Gemini
+- **Chat**, **Coding**, and **Team** modes (Planner → Coder → Reviewer)
+- Hardware profiles for CPU-only through high-end GPU hosts
+- Curated Qwen / Qwen Coder model catalog with one-click pull
+- Optional OpenAI, Anthropic, and Google Gemini providers
+- Windows setup and launch scripts (`setup.ps1` / `start.ps1`)
+- **Conversation history** — auto-saved chats, plans, and builds in the sidebar
+- **Markdown export** of conversations to `data/exports/`
 
 ## Requirements
 
@@ -74,6 +76,17 @@ PORT=7860
 
 API keys can also be managed from the Settings panel. Values are stored only in the local `.env` file.
 
+## Conversations
+
+Chats, coding sessions, and Team runs (Planner / Coder / Reviewer) are auto-saved under:
+
+```
+data/conversations/   # JSON session files
+data/exports/         # Markdown exports from the Export button
+```
+
+Use **History** in the sidebar to reopen, delete, or start a new conversation. Rename sessions via the title field above the chat.
+
 ## Project layout
 
 ```
@@ -82,7 +95,9 @@ Ovanllama/
 ├── start.ps1 / start.bat    # Runtime launcher
 ├── server.py                # FastAPI application
 ├── agents.py                # Modes, team prompts, model catalog
+├── storage.py               # Conversation persistence
 ├── static/                  # Web UI
+├── data/                    # Local conversations + exports (gitignored contents)
 ├── requirements.txt
 └── .env.example
 ```

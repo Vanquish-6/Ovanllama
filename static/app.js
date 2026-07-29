@@ -8,6 +8,10 @@ const state = {
   messages: [],
   streaming: false,
   status: null,
+  conversationId: null,
+  title: "",
+  history: [],
+  saveTimer: null,
 };
 
 const CLOUD_DEFAULTS = {
@@ -21,6 +25,11 @@ const MODE_HINTS = {
   coding: "Code generation, debugging, and refactoring",
   team: "Planner → Coder → Reviewer (three sequential model calls)",
 };
+
+function newId() {
+  if (crypto.randomUUID) return crypto.randomUUID().replaceAll("-", "");
+  return `${Date.now().toString(16)}${Math.random().toString(16).slice(2, 10)}`;
+}
 
 function setView(name) {
   document.querySelectorAll(".view").forEach((el) => {
@@ -39,7 +48,6 @@ function escapeHtml(text) {
     .replaceAll('"', "&quot;");
 }
 
-/** Lightweight markdown: fenced code + paragraphs. */
 function renderMarkdown(text) {
   const escaped = escapeHtml(text);
   const parts = escaped.split(/```([a-zA-Z0-9_+-]*)\n?([\s\S]*?)```/g);
@@ -53,7 +61,6 @@ function renderMarkdown(text) {
         .map((p) => `<p>${p.replaceAll("\n", "<br>")}</p>`)
         .join("");
     } else if (i % 3 === 1) {
-      // language tag — skip, used with next
       continue;
     } else {
       const lang = parts[i - 1] || "";
@@ -61,6 +68,13 @@ function renderMarkdown(text) {
     }
   }
   return html || `<p></p>`;
+}
+
+function currentModel() {
+  if (state.provider === "ollama") {
+    return $("model").value || state.model;
+  }
+  return $("cloud-model").value.trim() || CLOUD_DEFAULTS[state.provider];
 }
 
 function updateModeBanner() {
@@ -77,6 +91,14 @@ function updateModeBanner() {
   $("prompt").placeholder = placeholders[state.mode] || placeholders.chat;
 }
 
+function setSaveIndicator(text) {
+  $("save-indicator").textContent = text || "";
+}
+
+function syncTitleInput() {
+  $("chat-title").value = state.title || "";
+}
+
 function renderEmpty() {
   const box = $("messages");
   if (state.messages.length) return;
@@ -87,10 +109,10 @@ function renderEmpty() {
       <p>
         ${
           state.mode === "team"
-            ? "Team mode runs Planner, Coder, then Reviewer."
+            ? "Team mode runs Planner, Coder, then Reviewer. Plans and builds are saved to History."
             : state.mode === "coding"
-              ? "Coding mode uses a software-focused system prompt."
-              : "Select a model and send a message."
+              ? "Coding mode uses a software-focused system prompt. Sessions auto-save."
+              : "Select a model and send a message. Conversations auto-save to History."
         }
         ${
           hw
@@ -127,6 +149,193 @@ function renderMessages() {
   box.scrollTop = box.scrollHeight;
 }
 
+function formatWhen(iso) {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return d.toLocaleString(undefined, {
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+
+function renderHistory() {
+  const list = $("history-list");
+  list.innerHTML = "";
+  if (!state.history.length) {
+    list.innerHTML = `<div class="history-empty">No saved conversations yet.</div>`;
+    return;
+  }
+  for (const item of state.history) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = `history-item${item.id === state.conversationId ? " active" : ""}`;
+    btn.innerHTML = `
+      <span class="htitle">${escapeHtml(item.title || "Untitled")}</span>
+      <button type="button" class="hdel" title="Delete" data-del="${item.id}">×</button>
+      <span class="hmeta">${escapeHtml(item.mode || "chat")} · ${escapeHtml(
+        formatWhen(item.updated_at)
+      )}</span>`;
+    btn.addEventListener("click", (e) => {
+      if (e.target.closest("[data-del]")) return;
+      loadConversation(item.id);
+    });
+    btn.querySelector("[data-del]").addEventListener("click", async (e) => {
+      e.stopPropagation();
+      await deleteConversation(item.id);
+    });
+    list.appendChild(btn);
+  }
+}
+
+async function refreshHistory() {
+  try {
+    const res = await fetch("/api/conversations");
+    const data = await res.json();
+    state.history = data.conversations || [];
+    renderHistory();
+  } catch {
+    /* ignore listing errors while offline/starting */
+  }
+}
+
+async function persistConversation({ quiet = false } = {}) {
+  if (!state.messages.length && !state.conversationId) return null;
+  if (!state.conversationId) state.conversationId = newId();
+
+  const title =
+    ($("chat-title").value || "").trim() ||
+    state.title ||
+    "";
+
+  const body = {
+    id: state.conversationId,
+    title,
+    mode: state.mode,
+    provider: state.provider,
+    model: currentModel() || "",
+    messages: state.messages.map((m) => ({
+      role: m.role,
+      content: m.content || "",
+      agent: m.agent || null,
+      agent_name: m.agent_name || null,
+      error: !!m.error,
+    })),
+  };
+
+  if (!quiet) setSaveIndicator("Saving…");
+  try {
+    const res = await fetch(`/api/conversations/${state.conversationId}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    if (!res.ok) throw new Error("save failed");
+    const saved = await res.json();
+    state.title = saved.title || title;
+    syncTitleInput();
+    if (!quiet) setSaveIndicator("Saved");
+    await refreshHistory();
+    return saved;
+  } catch (err) {
+    if (!quiet) setSaveIndicator("Save failed");
+    console.error(err);
+    return null;
+  }
+}
+
+function scheduleSave() {
+  clearTimeout(state.saveTimer);
+  state.saveTimer = setTimeout(() => {
+    persistConversation({ quiet: false });
+  }, 400);
+}
+
+function startNewChat() {
+  state.conversationId = null;
+  state.title = "";
+  state.messages = [];
+  syncTitleInput();
+  setSaveIndicator("");
+  renderMessages();
+  renderHistory();
+  $("prompt").focus();
+}
+
+async function loadConversation(id) {
+  if (state.streaming) return;
+  const res = await fetch(`/api/conversations/${id}`);
+  if (!res.ok) {
+    setSaveIndicator("Could not load");
+    return;
+  }
+  const data = await res.json();
+  state.conversationId = data.id;
+  state.title = data.title || "";
+  state.mode = data.mode || "chat";
+  state.provider = data.provider || "ollama";
+  state.model = data.model || "";
+  state.messages = (data.messages || []).map((m) => ({
+    role: m.role,
+    content: m.content || "",
+    agent: m.agent || undefined,
+    agent_name: m.agent_name || undefined,
+    error: !!m.error,
+  }));
+
+  if (state.status) {
+    fillModes(state.status);
+    fillProviders(state.status);
+    $("provider").value = state.provider;
+    syncProviderPanels();
+    if (state.provider === "ollama" && state.model) {
+      if ([...$("model").options].some((o) => o.value === state.model)) {
+        $("model").value = state.model;
+      }
+    } else if (state.provider !== "ollama") {
+      $("cloud-model").value = state.model || CLOUD_DEFAULTS[state.provider] || "";
+    }
+  }
+
+  syncTitleInput();
+  updateModeBanner();
+  renderMessages();
+  renderHistory();
+  setView("chat");
+  setSaveIndicator("Loaded");
+}
+
+async function deleteConversation(id) {
+  if (!confirm("Delete this conversation?")) return;
+  const res = await fetch(`/api/conversations/${id}`, { method: "DELETE" });
+  if (!res.ok) {
+    setSaveIndicator("Delete failed");
+    return;
+  }
+  if (state.conversationId === id) startNewChat();
+  await refreshHistory();
+  setSaveIndicator("Deleted");
+}
+
+async function exportConversation() {
+  if (!state.conversationId || !state.messages.length) {
+    setSaveIndicator("Nothing to export");
+    return;
+  }
+  await persistConversation({ quiet: true });
+  const res = await fetch(`/api/conversations/${state.conversationId}/export`, {
+    method: "POST",
+  });
+  if (!res.ok) {
+    setSaveIndicator("Export failed");
+    return;
+  }
+  const data = await res.json();
+  setSaveIndicator(`Exported: ${data.path}`);
+}
+
 function fillModes(status) {
   const row = $("mode-row");
   row.innerHTML = "";
@@ -145,7 +354,7 @@ function fillModes(status) {
       fillModes(status);
       updateModeBanner();
       if (!state.messages.length) renderEmpty();
-      // Prefer coding models when switching to coding/team
+      if (state.messages.length) scheduleSave();
       if ((mode.id === "coding" || mode.id === "team") && state.modelFilter === "suggested") {
         state.modelFilter = "coding";
         document.querySelectorAll(".chip").forEach((c) => {
@@ -207,7 +416,7 @@ function modelMatchesFilter(item, status) {
 function fillModels(status) {
   const select = $("model");
   const models = status.ollama.models || [];
-  const prev = select.value;
+  const prev = select.value || state.model;
   select.innerHTML = "";
   if (!models.length) {
     const opt = document.createElement("option");
@@ -224,7 +433,7 @@ function fillModels(status) {
   }
 
   const preferred =
-    prev ||
+    (prev && models.includes(prev) && prev) ||
     models.find((m) => m === status.default_model) ||
     models.find((m) => m.includes("coder")) ||
     models.find((m) => m.startsWith("qwen2.5")) ||
@@ -293,7 +502,9 @@ function syncProviderPanels() {
   $("local-models-panel").hidden = !local;
   $("cloud-model-panel").hidden = local;
   if (!local) {
-    $("cloud-model").value = CLOUD_DEFAULTS[state.provider] || "";
+    if (!$("cloud-model").value) {
+      $("cloud-model").value = state.model || CLOUD_DEFAULTS[state.provider] || "";
+    }
     state.model = $("cloud-model").value;
   } else {
     state.model = $("model").value;
@@ -422,10 +633,7 @@ async function sendChat(event) {
   const text = $("prompt").value.trim();
   if (!text) return;
 
-  const model =
-    state.provider === "ollama"
-      ? $("model").value || state.model
-      : $("cloud-model").value.trim() || CLOUD_DEFAULTS[state.provider];
+  const model = currentModel();
 
   if (state.provider === "ollama" && !model) {
     state.messages.push({
@@ -437,15 +645,21 @@ async function sendChat(event) {
     return;
   }
 
+  if (!state.conversationId) state.conversationId = newId();
+  if (!state.title) {
+    state.title = text.slice(0, 72);
+    syncTitleInput();
+  }
+
   state.messages.push({ role: "user", content: text });
   $("prompt").value = "";
   autosize();
   renderMessages();
+  scheduleSave();
 
   state.streaming = true;
   $("send-btn").disabled = true;
 
-  // Rebuild clean history (skip errors / team agent bubbles)
   const cleanHistory = [];
   for (const m of state.messages) {
     if (m.error || m.agent) continue;
@@ -534,7 +748,6 @@ async function sendChat(event) {
       }
     }
 
-    // Non-team: ensure we got something
     if (state.mode !== "team") {
       const last = state.messages[state.messages.length - 1];
       if (!last || last.role !== "assistant" || !last.content) {
@@ -561,6 +774,7 @@ async function sendChat(event) {
   } finally {
     state.streaming = false;
     $("send-btn").disabled = false;
+    await persistConversation();
   }
 }
 
@@ -578,10 +792,12 @@ function wire() {
   $("provider").addEventListener("change", (e) => {
     state.provider = e.target.value;
     syncProviderPanels();
+    if (state.messages.length) scheduleSave();
   });
 
   $("model").addEventListener("change", (e) => {
     state.model = e.target.value;
+    if (state.messages.length) scheduleSave();
   });
 
   $("cloud-model").addEventListener("input", (e) => {
@@ -601,11 +817,27 @@ function wire() {
   $("refresh-models").addEventListener("click", refreshStatus);
   $("pull-btn").addEventListener("click", () => pullModel());
   $("chat-form").addEventListener("submit", sendChat);
+  $("new-chat").addEventListener("click", startNewChat);
+  $("export-chat").addEventListener("click", exportConversation);
+  $("delete-chat").addEventListener("click", async () => {
+    if (!state.conversationId) {
+      startNewChat();
+      return;
+    }
+    await deleteConversation(state.conversationId);
+  });
   $("clear-chat").addEventListener("click", () => {
+    if (state.messages.length && !confirm("Clear messages in this conversation?")) return;
     state.messages = [];
     renderMessages();
+    if (state.conversationId) scheduleSave();
   });
   $("save-keys").addEventListener("click", saveKeys);
+
+  $("chat-title").addEventListener("change", () => {
+    state.title = $("chat-title").value.trim();
+    if (state.conversationId || state.messages.length) scheduleSave();
+  });
 
   $("prompt").addEventListener("input", autosize);
   $("prompt").addEventListener("keydown", (e) => {
@@ -620,4 +852,5 @@ wire();
 renderEmpty();
 refreshStatus();
 loadKeys();
+refreshHistory();
 setInterval(refreshStatus, 8000);

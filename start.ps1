@@ -41,15 +41,8 @@ if (Test-Path ".env") {
     if ($match) { $port = [int]$match.Matches[0].Groups[1].Value }
 }
 
-$url = "http://127.0.0.1:$port"
-Write-Host "UI: $url"
-Write-Host "Press Ctrl+C to stop."
+Write-Host "Opening the Ovanllama window."
+Write-Host "Close the window to stop."
 Write-Host ""
 
-Start-Job -ScriptBlock {
-    param($u)
-    Start-Sleep -Seconds 2
-    Start-Process $u
-} -ArgumentList $url | Out-Null
-
-& ".\.venv\Scripts\python.exe" ".\server.py"
+& ".\.venv\Scripts\python.exe" ".\desktop\app.py"

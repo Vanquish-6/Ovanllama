@@ -1,0 +1,29 @@
+{
+  "schema": 1,
+  "default_mode": "ask_re_lookup",
+  "modes": {
+    "ask_re_lookup": {
+      "label": "Ask / RE-Lookup Mode",
+      "simple_label": "Ask",
+      "slots": { "primary": "re-qwen4-fast", "secondary": "re-qwen4-think" },
+      "escalation": { "enabled": true, "triggers": ["user_toggle", "primary_unavailable"] },
+      "allow_edits": false
+    },
+    "architect_debug": {
+      "label": "Architect / Debug Mode",
+      "simple_label": "Fix",
+      "slots": { "primary": "re-qwen4-think", "secondary": "cloud-deepseek" },
+      "secondary_alternates": ["cloud-deepseek-r1", "cloud-glm"],
+      "escalation": { "enabled": true, "triggers": ["user_toggle"] },
+      "allow_edits": true
+    },
+    "code_server_repo": {
+      "label": "Code Mode (Server Repo)",
+      "simple_label": "Build",
+      "slots": { "primary": "cloud-deepseek", "secondary": "cloud-glm" },
+      "local_assist": { "fim": "ovan-fim", "fast_apply": "ovan-daily" },
+      "escalation": { "enabled": false, "triggers": ["user_toggle", "primary_unavailable"] },
+      "allow_edits": true
+    }
+  }
+}

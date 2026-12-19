@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import os
-from pathlib import Path
 from typing import Any, AsyncIterator, Literal
 
 import httpx
@@ -19,10 +18,33 @@ from agents import (
     HARDWARE_PROFILES,
     MODES,
     TEAM_AGENTS,
-    estimate_ram_gb,
     suggest_profile,
     system_for_mode,
 )
+from ovanllama.envfile import (
+    ENV_PATH,
+    env_value,
+    mask as _mask,
+    ollama_base_url,
+    read_env_file as _read_env_file,
+    write_env_file as _write_env_file,
+)
+from ovanllama.hardware import probe_hardware
+from ovanllama.errors import translate
+from ovanllama.paths import bundle_root
+from ovanllama.installer import ollama_executable
+from ovanllama.models import hardware_tiers, profile_runtime, pull_decision
+from ovanllama.router import resolve
+from ovanllama.workspace import project_context
+from ovanllama.providers import (
+    load_providers,
+    provider_config,
+    provider_ready,
+    resolve_model,
+    stream_openai_compatible,
+)
+from ovanllama.routes import router as manager_router
+from ovanllama.runtime import load_tuning
 from storage import (
     delete_conversation,
     export_conversation,
@@ -31,69 +53,25 @@ from storage import (
     save_conversation,
 )
 
-ROOT = Path(__file__).resolve().parent
-ENV_PATH = ROOT / ".env"
 load_dotenv(ENV_PATH)
 
-app = FastAPI(title="Ovanllama", version="1.2.0")
-static_dir = ROOT / "static"
+app = FastAPI(title="Ovanllama", version="1.3.0")
+static_dir = bundle_root() / "static"
 app.mount("/static", StaticFiles(directory=static_dir), name="static")
+app.include_router(manager_router)
 
-OLLAMA_HOST = os.getenv("OLLAMA_HOST", "http://127.0.0.1:11434").rstrip("/")
 DEFAULT_MODEL = os.getenv("DEFAULT_MODEL", "qwen2.5:7b")
 
-ProviderName = Literal["ollama", "openai", "anthropic", "google"]
+ProviderName = Literal[
+    "ollama",
+    "openai",
+    "anthropic",
+    "google",
+    "deepseek",
+    "zai",
+    "openrouter",
+]
 ModeName = Literal["chat", "coding", "team"]
-
-
-def _read_env_file() -> dict[str, str]:
-    values: dict[str, str] = {}
-    if not ENV_PATH.exists():
-        return values
-    for line in ENV_PATH.read_text(encoding="utf-8").splitlines():
-        stripped = line.strip()
-        if not stripped or stripped.startswith("#") or "=" not in stripped:
-            continue
-        key, _, value = stripped.partition("=")
-        values[key.strip()] = value.strip().strip('"').strip("'")
-    return values
-
-
-def _write_env_file(updates: dict[str, str]) -> None:
-    existing_lines: list[str] = []
-    if ENV_PATH.exists():
-        existing_lines = ENV_PATH.read_text(encoding="utf-8").splitlines()
-    else:
-        example = ROOT / ".env.example"
-        if example.exists():
-            existing_lines = example.read_text(encoding="utf-8").splitlines()
-
-    seen: set[str] = set()
-    out: list[str] = []
-    for line in existing_lines:
-        stripped = line.strip()
-        if stripped and not stripped.startswith("#") and "=" in stripped:
-            key = stripped.split("=", 1)[0].strip()
-            if key in updates:
-                out.append(f"{key}={updates[key]}")
-                seen.add(key)
-                continue
-        out.append(line)
-
-    for key, value in updates.items():
-        if key not in seen:
-            out.append(f"{key}={value}")
-
-    ENV_PATH.write_text("\n".join(out) + "\n", encoding="utf-8")
-    load_dotenv(ENV_PATH, override=True)
-
-
-def _mask(key: str | None) -> str:
-    if not key:
-        return ""
-    if len(key) <= 8:
-        return "••••••••"
-    return f"{key[:4]}…{key[-4:]}"
 
 
 def _ollama_options(temperature: float) -> dict[str, Any]:
@@ -112,22 +90,37 @@ class ChatMessage(BaseModel):
     content: str
 
 
+class EditorContext(BaseModel):
+    file: str = ""
+    selection: str = ""
+
+
 class ChatRequest(BaseModel):
     provider: ProviderName = "ollama"
-    model: str
+    model: str = ""
     messages: list[ChatMessage] = Field(min_length=1)
     temperature: float = 0.7
     mode: ModeName = "chat"
+    agent_mode: str | None = None
+    slot: Literal["primary", "secondary"] = "primary"
+    think: bool | None = None
+    num_ctx: int | None = None
+    editor: EditorContext | None = None
+    bot_id: str = ""
 
 
 class PullRequest(BaseModel):
     model: str
+    force: bool = False
 
 
 class KeysUpdate(BaseModel):
     openai_api_key: str | None = None
     anthropic_api_key: str | None = None
     google_api_key: str | None = None
+    deepseek_api_key: str | None = None
+    zai_api_key: str | None = None
+    openrouter_api_key: str | None = None
     default_model: str | None = None
     hardware_profile: str | None = None
 
@@ -216,7 +209,7 @@ async def status() -> dict[str, Any]:
     models: list[str] = []
     try:
         async with httpx.AsyncClient(timeout=3.0) as client:
-            r = await client.get(f"{OLLAMA_HOST}/api/tags")
+            r = await client.get(f"{ollama_base_url()}/api/tags")
             r.raise_for_status()
             data = r.json()
             models = [m["name"] for m in data.get("models", [])]
@@ -225,44 +218,58 @@ async def status() -> dict[str, Any]:
         ollama_error = str(exc)
 
     env = _read_env_file()
-    ram_gb = estimate_ram_gb()
+    host = ollama_base_url()
+    probed = probe_hardware(hardware_tiers())
+    ram_gb = probed.get("ram_gb")
     preferred = env.get("HARDWARE_PROFILE") or os.getenv("HARDWARE_PROFILE")
-    profile_id = suggest_profile(ram_gb, preferred)
+    profile_id = suggest_profile(ram_gb, preferred, probed.get("vram_gb"))
     profile = HARDWARE_PROFILES[profile_id]
+    providers = {
+        "ollama": {"ready": ollama_ok, "label": "Ollama (local)"},
+        "openai": {
+            "ready": bool(env_value("OPENAI_API_KEY")),
+            "label": "OpenAI",
+        },
+        "anthropic": {
+            "ready": bool(env_value("ANTHROPIC_API_KEY")),
+            "label": "Anthropic",
+        },
+        "google": {
+            "ready": bool(env_value("GOOGLE_API_KEY")),
+            "label": "Google Gemini",
+        },
+    }
+    for provider_id, config in load_providers().items():
+        providers[provider_id] = {
+            "ready": provider_ready(provider_id),
+            "label": config.get("label") or provider_id,
+        }
 
     return {
         "ollama": {
             "online": ollama_ok,
-            "host": OLLAMA_HOST,
+            "installed": ollama_executable() is not None,
+            "host": host,
             "error": ollama_error,
             "models": models,
         },
         "default_model": env.get("DEFAULT_MODEL", DEFAULT_MODEL),
-        "providers": {
-            "ollama": {"ready": ollama_ok, "label": "Ollama (local)"},
-            "openai": {
-                "ready": bool(env.get("OPENAI_API_KEY") or os.getenv("OPENAI_API_KEY")),
-                "label": "OpenAI",
-            },
-            "anthropic": {
-                "ready": bool(env.get("ANTHROPIC_API_KEY") or os.getenv("ANTHROPIC_API_KEY")),
-                "label": "Anthropic",
-            },
-            "google": {
-                "ready": bool(env.get("GOOGLE_API_KEY") or os.getenv("GOOGLE_API_KEY")),
-                "label": "Google Gemini",
-            },
-        },
+        "providers": providers,
         "curated_models": CURATED_MODELS,
         "modes": MODES,
         "hardware": {
             "ram_gb": ram_gb,
+            "ram_free_gb": probed.get("ram_free_gb"),
+            "vram_gb": probed.get("vram_gb"),
+            "vram_free_gb": probed.get("vram_free_gb"),
+            "gpu_name": probed.get("gpu_name"),
+            "tier_id": probed.get("tier_id"),
             "profile": profile,
             "profiles": list(HARDWARE_PROFILES.values()),
             "tips": [
                 "CPU-only hosts: prefer 1.5B–3B models.",
                 "Coding on constrained hardware: qwen2.5-coder:1.5b or :3b.",
-                "Use a cloud provider for larger or latency-sensitive workloads.",
+                "A 6 GB GPU cannot hold a 37 GB model. Use a smaller local model or a cloud one.",
                 "Free RAM often matters more than GPU for small local models.",
             ],
         },
@@ -272,18 +279,26 @@ async def status() -> dict[str, Any]:
 @app.get("/api/keys")
 async def get_keys() -> dict[str, Any]:
     env = _read_env_file()
-    return {
-        "openai_api_key": _mask(env.get("OPENAI_API_KEY") or os.getenv("OPENAI_API_KEY")),
-        "anthropic_api_key": _mask(env.get("ANTHROPIC_API_KEY") or os.getenv("ANTHROPIC_API_KEY")),
-        "google_api_key": _mask(env.get("GOOGLE_API_KEY") or os.getenv("GOOGLE_API_KEY")),
-        "openai_set": bool(env.get("OPENAI_API_KEY") or os.getenv("OPENAI_API_KEY")),
-        "anthropic_set": bool(env.get("ANTHROPIC_API_KEY") or os.getenv("ANTHROPIC_API_KEY")),
-        "google_set": bool(env.get("GOOGLE_API_KEY") or os.getenv("GOOGLE_API_KEY")),
+    probed = probe_hardware(hardware_tiers())
+    key_fields = {
+        "openai": "OPENAI_API_KEY",
+        "anthropic": "ANTHROPIC_API_KEY",
+        "google": "GOOGLE_API_KEY",
+        "deepseek": "DEEPSEEK_API_KEY",
+        "zai": "ZAI_API_KEY",
+        "openrouter": "OPENROUTER_API_KEY",
+    }
+    payload: dict[str, Any] = {
         "default_model": env.get("DEFAULT_MODEL", DEFAULT_MODEL),
         "hardware_profile": env.get("HARDWARE_PROFILE")
         or os.getenv("HARDWARE_PROFILE")
-        or suggest_profile(estimate_ram_gb()),
+        or suggest_profile(probed.get("ram_gb"), None, probed.get("vram_gb")),
     }
+    for name, env_key in key_fields.items():
+        secret = env_value(env_key)
+        payload[f"{name}_api_key"] = _mask(secret)
+        payload[f"{name}_set"] = bool(secret)
+    return payload
 
 
 @app.post("/api/keys")
@@ -293,6 +308,9 @@ async def save_keys(body: KeysUpdate) -> dict[str, str]:
         "openai_api_key": "OPENAI_API_KEY",
         "anthropic_api_key": "ANTHROPIC_API_KEY",
         "google_api_key": "GOOGLE_API_KEY",
+        "deepseek_api_key": "DEEPSEEK_API_KEY",
+        "zai_api_key": "ZAI_API_KEY",
+        "openrouter_api_key": "OPENROUTER_API_KEY",
         "default_model": "DEFAULT_MODEL",
         "hardware_profile": "HARDWARE_PROFILE",
     }
@@ -317,13 +335,16 @@ async def pull_model(body: PullRequest) -> StreamingResponse:
     model = body.model.strip()
     if not model:
         raise HTTPException(400, "Model name required")
+    decision = pull_decision(model, probe_hardware(hardware_tiers()), force=body.force)
+    if decision:
+        raise HTTPException(400, detail=decision)
 
     async def stream() -> AsyncIterator[bytes]:
         try:
             async with httpx.AsyncClient(timeout=None) as client:
                 async with client.stream(
                     "POST",
-                    f"{OLLAMA_HOST}/api/pull",
+                    f"{ollama_base_url()}/api/pull",
                     json={"name": model},
                 ) as response:
                     if response.status_code >= 400:
@@ -348,22 +369,124 @@ async def pull_model(body: PullRequest) -> StreamingResponse:
 
 @app.post("/api/chat")
 async def chat(body: ChatRequest) -> StreamingResponse:
-    if body.mode == "team":
-        return StreamingResponse(_stream_team(body), media_type="text/event-stream")
+    route: dict[str, Any] | None = None
+    if body.agent_mode and body.mode != "team":
+        installed = await _installed_models()
+        route = resolve(body.agent_mode, body.slot, installed=installed)
+        if not route.get("ready"):
+            return StreamingResponse(_route_error(route), media_type="text/event-stream")
+        provider = route.get("provider") or body.provider
+        if provider not in ("ollama", "openai", "anthropic", "google", "deepseek", "zai", "openrouter"):
+            provider = body.provider
+        messages = [m for m in body.messages if m.role != "system"]
+        if route.get("system"):
+            messages = [ChatMessage(role="system", content=route["system"]), *messages]
+        body = body.model_copy(
+            update={
+                "provider": provider,
+                "model": route.get("model") or body.model,
+                "temperature": route["temperature"] if route.get("temperature") is not None else body.temperature,
+                "think": route.get("think"),
+                "num_ctx": route.get("num_ctx"),
+                "messages": messages,
+            }
+        )
+    elif body.mode == "team":
+        return StreamingResponse(_stream_team(_attach_project(body)), media_type="text/event-stream")
+    else:
+        messages = list(body.messages)
+        if not any(m.role == "system" for m in messages):
+            messages = [
+                ChatMessage(role="system", content=system_for_mode(body.mode)),
+                *messages,
+            ]
+            body = body.model_copy(update={"messages": messages})
 
-    # Inject mode system prompt if the client didn't already send one
+    return StreamingResponse(_stream_with_route(_attach_project(body), route), media_type="text/event-stream")
+
+
+def _bot_instructions(bot_id: str) -> str:
+    if not bot_id:
+        return ""
+    from ovanllama.bots import find_bot
+
+    bot = find_bot(bot_id)
+    if bot is None:
+        return ""
+    return f"You are {bot['name']}. You are not tied to one folder.\n{bot['instructions']}".strip()
+
+
+def _attach_project(body: ChatRequest) -> ChatRequest:
+    editor = body.editor
+    question = ""
+    for message in reversed(body.messages):
+        if message.role == "user":
+            question = message.content
+            break
+    brief = project_context(
+        file=editor.file if editor else "",
+        selection=editor.selection if editor else "",
+        query=question,
+    )
+    persona = _bot_instructions(body.bot_id)
+    combined = "\n\n".join(part for part in (brief, persona) if part)
+    if not combined:
+        return body
     messages = list(body.messages)
-    if not any(m.role == "system" for m in messages):
-        messages = [
-            ChatMessage(role="system", content=system_for_mode(body.mode)),
-            *messages,
-        ]
-        body = body.model_copy(update={"messages": messages})
-    elif body.mode == "coding":
-        # Ensure coding behavior even if a blank system exists
-        pass
+    if messages and messages[0].role == "system":
+        messages[0] = messages[0].model_copy(
+            update={"content": messages[0].content.rstrip() + "\n\n" + combined}
+        )
+    else:
+        messages.insert(0, ChatMessage(role="system", content=combined))
+    return body.model_copy(update={"messages": messages})
 
-    return StreamingResponse(_stream_provider(body), media_type="text/event-stream")
+
+async def _installed_models() -> set[str]:
+    try:
+        async with httpx.AsyncClient(timeout=4.0) as client:
+            response = await client.get(f"{ollama_base_url()}/api/tags")
+            response.raise_for_status()
+            return {item["name"] for item in response.json().get("models", []) if item.get("name")}
+    except Exception:  # noqa: BLE001
+        return set()
+
+
+async def _route_error(route: dict[str, Any]) -> AsyncIterator[bytes]:
+    actions: list[dict[str, str]] = []
+    if route.get("download"):
+        actions.append({"id": "pull", "label": "Download it", "model": str(route["download"])})
+    if route.get("reason") and "key" in str(route["reason"]).lower():
+        actions.append({"id": "open_settings", "label": "Open key settings"})
+    yield _sse(
+        {
+            "error": route.get("reason") or route.get("notice") or "That model isn't ready.",
+            "actions": actions,
+            "route": _public_route(route),
+        }
+    )
+
+
+def _public_route(route: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "mode": route.get("mode"),
+        "mode_label": route.get("mode_label"),
+        "simple_label": route.get("simple_label"),
+        "slot": route.get("slot"),
+        "label": route.get("label"),
+        "model": route.get("model"),
+        "provider": route.get("provider"),
+        "think": route.get("think"),
+        "cloud": route.get("cloud"),
+        "notice": route.get("notice"),
+    }
+
+
+async def _stream_with_route(body: ChatRequest, route: dict[str, Any] | None) -> AsyncIterator[bytes]:
+    if route:
+        yield _sse({"route": _public_route(route)})
+    async for chunk in _stream_provider(body):
+        yield chunk
 
 
 def _sse(data: dict[str, Any]) -> bytes:
@@ -382,6 +505,9 @@ async def _stream_provider(body: ChatRequest) -> AsyncIterator[bytes]:
             yield chunk
     elif body.provider == "google":
         async for chunk in _stream_google(body):
+            yield chunk
+    elif body.provider in ("deepseek", "zai", "openrouter"):
+        async for chunk in _stream_compatible(body):
             yield chunk
     else:
         yield _sse({"error": f"Unknown provider: {body.provider}"})
@@ -472,26 +598,69 @@ async def _stream_team(body: ChatRequest) -> AsyncIterator[bytes]:
     yield _sse({"done": True})
 
 
+def _same_model(left: str, right: str) -> bool:
+    def bare(value: str) -> str:
+        text = value.strip()
+        return text[: -len(":latest")] if text.endswith(":latest") else text
+
+    return bare(left) == bare(right)
+
+
+async def _release_other_large_models(keep: str, size_gb: float | None) -> None:
+    """Keep two 19–22 GB models from sitting in RAM at the same time."""
+    if not size_gb or size_gb < 16:
+        return
+    host = ollama_base_url()
+    try:
+        async with httpx.AsyncClient(timeout=8.0) as client:
+            response = await client.get(f"{host}/api/ps")
+            if response.status_code >= 400:
+                return
+            for entry in response.json().get("models") or []:
+                name = str(entry.get("name") or "")
+                if not name or _same_model(name, keep):
+                    continue
+                if float(entry.get("size") or 0) < 16 * (1024**3):
+                    continue
+                await client.post(
+                    f"{host}/api/generate",
+                    json={"model": name, "keep_alive": 0, "prompt": ""},
+                )
+    except Exception:  # noqa: BLE001
+        return
+
+
 async def _stream_ollama(body: ChatRequest) -> AsyncIterator[bytes]:
-    payload = {
+    runtime = profile_runtime(body.model, load_tuning())
+    options = _ollama_options(body.temperature)
+    payload: dict[str, Any] = {
         "model": body.model,
         "messages": [m.model_dump() for m in body.messages],
         "stream": True,
-        "options": _ollama_options(body.temperature),
+        "options": options,
     }
+    if body.num_ctx:
+        options["num_ctx"] = body.num_ctx
+    if runtime:
+        options.update({key: value for key, value in runtime["options"].items() if key != "num_gpu"})
+        await _release_other_large_models(runtime["name"], runtime.get("size_gb"))
+    if body.think is not None:
+        payload["think"] = body.think
+    elif runtime and runtime.get("think") is not None:
+        payload["think"] = runtime["think"]
     try:
         async with httpx.AsyncClient(timeout=None) as client:
             async with client.stream(
-                "POST", f"{OLLAMA_HOST}/api/chat", json=payload
+                "POST", f"{ollama_base_url()}/api/chat", json=payload
             ) as response:
                 if response.status_code >= 400:
                     text = await response.aread()
-                    yield _sse(
-                        {
-                            "error": text.decode("utf-8", errors="replace")
-                            or f"Ollama error {response.status_code}"
-                        }
+                    info = translate(
+                        text.decode("utf-8", errors="replace") or f"Ollama error {response.status_code}",
+                        model=body.model,
+                        installed=ollama_executable() is not None,
                     )
+                    yield _sse({"error": info["message"], "actions": info["actions"], "raw": info["raw"]})
                     return
                 async for line in response.aiter_lines():
                     if not line:
@@ -510,53 +679,58 @@ async def _stream_ollama(body: ChatRequest) -> AsyncIterator[bytes]:
                         yield _sse({"done": True})
                         return
     except Exception as exc:  # noqa: BLE001
-        yield _sse({"error": f"Cannot reach Ollama: {exc}"})
+        info = translate(
+            f"Cannot reach Ollama: {exc}",
+            model=body.model,
+            installed=ollama_executable() is not None,
+        )
+        yield _sse({"error": info["message"], "actions": info["actions"], "raw": info["raw"]})
+
+
+async def _emit_compatible(
+    body: ChatRequest,
+    *,
+    base_url: str,
+    api_key: str,
+    model: str,
+    extra: dict[str, Any] | None = None,
+    missing_key_message: str,
+) -> AsyncIterator[bytes]:
+    async for event in stream_openai_compatible(
+        base_url=base_url,
+        api_key=api_key,
+        model=model,
+        messages=[m.model_dump() for m in body.messages],
+        temperature=body.temperature,
+        extra=extra,
+        missing_key_message=missing_key_message,
+    ):
+        yield _sse(event)
 
 
 async def _stream_openai(body: ChatRequest) -> AsyncIterator[bytes]:
-    api_key = os.getenv("OPENAI_API_KEY") or _read_env_file().get("OPENAI_API_KEY")
-    if not api_key:
-        yield _sse({"error": "OpenAI API key not set. Add it in Settings."})
-        return
+    async for chunk in _emit_compatible(
+        body,
+        base_url="https://api.openai.com/v1",
+        api_key=env_value("OPENAI_API_KEY"),
+        model=body.model or "gpt-4o-mini",
+        missing_key_message="OpenAI API key not set. Add it in Settings.",
+    ):
+        yield chunk
 
-    payload = {
-        "model": body.model or "gpt-4o-mini",
-        "messages": [m.model_dump() for m in body.messages],
-        "stream": True,
-        "temperature": body.temperature,
-    }
-    headers = {
-        "Authorization": f"Bearer {api_key}",
-        "Content-Type": "application/json",
-    }
-    try:
-        async with httpx.AsyncClient(timeout=None) as client:
-            async with client.stream(
-                "POST",
-                "https://api.openai.com/v1/chat/completions",
-                headers=headers,
-                json=payload,
-            ) as response:
-                if response.status_code >= 400:
-                    text = await response.aread()
-                    yield _sse({"error": text.decode("utf-8", errors="replace")})
-                    return
-                async for line in response.aiter_lines():
-                    if not line.startswith("data: "):
-                        continue
-                    data = line[6:].strip()
-                    if data == "[DONE]":
-                        yield _sse({"done": True})
-                        return
-                    try:
-                        chunk = json.loads(data)
-                    except json.JSONDecodeError:
-                        continue
-                    delta = chunk["choices"][0].get("delta") or {}
-                    if content := delta.get("content"):
-                        yield _sse({"content": content})
-    except Exception as exc:  # noqa: BLE001
-        yield _sse({"error": str(exc)})
+
+async def _stream_compatible(body: ChatRequest) -> AsyncIterator[bytes]:
+    config = provider_config(body.provider) or {}
+    label = config.get("label") or body.provider
+    async for chunk in _emit_compatible(
+        body,
+        base_url=str(config.get("base_url") or ""),
+        api_key=env_value(str(config.get("key_env") or "")),
+        model=resolve_model(body.provider, body.model),
+        extra=config.get("extra") if isinstance(config.get("extra"), dict) else None,
+        missing_key_message=f"{label} API key not set. Add it in Settings.",
+    ):
+        yield chunk
 
 
 async def _stream_anthropic(body: ChatRequest) -> AsyncIterator[bytes]:

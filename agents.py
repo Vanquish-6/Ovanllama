@@ -69,74 +69,14 @@ TEAM_AGENTS: list[dict[str, str]] = [
     {"id": "reviewer", "name": "Reviewer", "system": REVIEWER_SYSTEM},
 ]
 
-# Curated Ollama models with hardware tiers.
-# tier: cpu (no/weak GPU), light, balanced, heavy
-CURATED_MODELS: list[dict[str, Any]] = [
-    {
-        "id": "qwen2.5:1.5b",
-        "name": "Qwen 2.5 1.5B",
-        "desc": "Minimal footprint — CPU / iGPU",
-        "size": "~1 GB",
-        "tier": "cpu",
-        "coding": False,
-    },
-    {
-        "id": "qwen2.5-coder:1.5b",
-        "name": "Qwen Coder 1.5B",
-        "desc": "Minimal coding model for constrained hosts",
-        "size": "~1 GB",
-        "tier": "cpu",
-        "coding": True,
-    },
-    {
-        "id": "qwen2.5:3b",
-        "name": "Qwen 2.5 3B",
-        "desc": "Lightweight general chat",
-        "size": "~2 GB",
-        "tier": "light",
-        "coding": False,
-    },
-    {
-        "id": "qwen2.5-coder:3b",
-        "name": "Qwen Coder 3B",
-        "desc": "Lightweight coding — CPU-capable",
-        "size": "~2 GB",
-        "tier": "light",
-        "coding": True,
-    },
-    {
-        "id": "llama3.2:3b",
-        "name": "Llama 3.2 3B",
-        "desc": "Compact Meta chat model",
-        "size": "~2 GB",
-        "tier": "light",
-        "coding": False,
-    },
-    {
-        "id": "qwen2.5:7b",
-        "name": "Qwen 2.5 7B",
-        "desc": "Balanced general-purpose model",
-        "size": "~4.7 GB",
-        "tier": "balanced",
-        "coding": False,
-    },
-    {
-        "id": "qwen2.5-coder:7b",
-        "name": "Qwen Coder 7B",
-        "desc": "Strong local coding (higher RAM)",
-        "size": "~4.7 GB",
-        "tier": "balanced",
-        "coding": True,
-    },
-    {
-        "id": "qwen2.5:14b",
-        "name": "Qwen 2.5 14B",
-        "desc": "Higher quality — 16GB+ RAM recommended",
-        "size": "~9 GB",
-        "tier": "heavy",
-        "coding": False,
-    },
-]
+def _picker_models() -> list[dict[str, Any]]:
+    """Sidebar rows come from the JSON registry so tags can change without a code edit."""
+    from ovanllama.models import curated_models
+
+    return curated_models()
+
+
+CURATED_MODELS: list[dict[str, Any]] = _picker_models()
 
 HARDWARE_PROFILES: dict[str, dict[str, Any]] = {
     "cpu": {
@@ -210,11 +150,18 @@ def estimate_ram_gb() -> float | None:
     return None
 
 
-def suggest_profile(ram_gb: float | None, preferred: str | None = None) -> str:
+def suggest_profile(
+    ram_gb: float | None,
+    preferred: str | None = None,
+    vram_gb: float | None = None,
+) -> str:
     if preferred and preferred in HARDWARE_PROFILES:
         return preferred
     if ram_gb is None:
         return "light"
+    # 32 GB of RAM with a 6 GB laptop GPU is not a high-end local host.
+    if vram_gb is not None and vram_gb < 8 and ram_gb >= 32:
+        return "balanced"
     if ram_gb < 8:
         return "cpu"
     if ram_gb < 16:

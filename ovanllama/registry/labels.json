@@ -1,0 +1,35 @@
+{
+  "profiles": {
+    "ovan-daily": "Fast Local",
+    "re-qwen4-fast": "Fast Local (Reverse Engineering)",
+    "re-qwen4-think": "Deep Thinker",
+    "ovan-reason-20b": "Deep Thinker (Alternative)",
+    "ovan-re-30b": "Local Coder",
+    "ovan-fim": "Autocomplete"
+  },
+  "models": {
+    "local-fast": "Fast Local",
+    "local-fast-small": "Fast Local (Smaller)",
+    "local-fim": "Autocomplete",
+    "local-moe": "Deep Thinker",
+    "local-coder": "Local Coder",
+    "local-reason": "Deep Thinker (Alternative)",
+    "local-moe-qwen4": "Qwen4 35B local",
+    "cloud-deepseek": "Best Cloud Coder",
+    "cloud-glm": "Cloud Coder (Alternative)",
+    "cloud-qwen4": "Qwen4 Cloud",
+    "cloud-deepseek-r1": "Cloud Reasoner",
+    "cloud-deepseek-direct": "DeepSeek Direct",
+    "cloud-glm-direct": "GLM Direct"
+  },
+  "modes": {
+    "ask_re_lookup": "Ask",
+    "architect_debug": "Plan & Debug",
+    "code_server_repo": "Build"
+  },
+  "tracks": {
+    "learn": "Learn & Build Apps",
+    "coding_pro": "Coding Pro / Multi-File Repo",
+    "reverse_engineering": "Reverse Engineering & MCP"
+  }
+}

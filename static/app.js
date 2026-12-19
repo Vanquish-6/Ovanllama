@@ -18,7 +18,19 @@ const CLOUD_DEFAULTS = {
   openai: "gpt-4o-mini",
   anthropic: "claude-sonnet-4-5",
   google: "gemini-2.0-flash",
+  deepseek: "deepseek-v4-pro",
+  zai: "glm-5.3",
+  openrouter: "deepseek/deepseek-v3.2",
 };
+
+const KEY_FIELDS = [
+  ["openai", "key-openai", "openai-status", "openai_api_key", "sk-…"],
+  ["anthropic", "key-anthropic", "anthropic-status", "anthropic_api_key", "sk-ant-…"],
+  ["google", "key-google", "google-status", "google_api_key", "AIza…"],
+  ["deepseek", "key-deepseek", "deepseek-status", "deepseek_api_key", "sk-…"],
+  ["zai", "key-zai", "zai-status", "zai_api_key", "key"],
+  ["openrouter", "key-openrouter", "openrouter-status", "openrouter_api_key", "sk-or-…"],
+];
 
 const MODE_HINTS = {
   chat: "General-purpose conversation",
@@ -38,6 +50,9 @@ function setView(name) {
   document.querySelectorAll(".nav-btn").forEach((btn) => {
     btn.classList.toggle("active", btn.dataset.view === name);
   });
+  document.body.classList.toggle("ide", name === "editor");
+  if (name === "models" && window.OvanModels) window.OvanModels.refresh();
+  if (window.OvanEditor) window.OvanEditor.setActive(name === "editor");
 }
 
 function escapeHtml(text) {
@@ -88,7 +103,9 @@ function updateModeBanner() {
     coding: "Describe a coding task or paste code/errors…",
     team: "Describe a task for the Planner → Coder → Reviewer pipeline…",
   };
-  $("prompt").placeholder = placeholders[state.mode] || placeholders.chat;
+  $("prompt").placeholder = document.body.classList.contains("ide")
+    ? "Ask, build, or fix…"
+    : placeholders[state.mode] || placeholders.chat;
 }
 
 function setSaveIndicator(text) {
@@ -103,6 +120,13 @@ function renderEmpty() {
   const box = $("messages");
   if (state.messages.length) return;
   const hw = state.status?.hardware?.profile;
+  if (document.body.classList.contains("ide")) {
+    box.innerHTML = `
+      <div class="empty ide-empty">
+        <p>Ask about the project. The question searches the indexed files, and the open file is included.</p>
+      </div>`;
+    return;
+  }
   box.innerHTML = `
     <div class="empty">
       <h2>No messages yet</h2>
@@ -115,9 +139,11 @@ function renderEmpty() {
               : "Select a model and send a message. Conversations auto-save to History."
         }
         ${
-          hw
-            ? `<br><br>Detected profile: <strong>${hw.label}</strong>. Suggested model: ${hw.default_model}.`
-            : ""
+          document.body.classList.contains("ide")
+            ? ""
+            : hw
+              ? `<br><br>Detected profile: <strong>${hw.label}</strong>. Suggested model: ${hw.default_model}.`
+              : ""
         }
       </p>
     </div>`;
@@ -139,11 +165,25 @@ function renderMessages() {
       : msg.agent_name
         ? msg.agent_name
         : msg.role;
-    el.innerHTML = `<span class="who">${who}</span><div class="body">${
+    const via = msg.routeLabel ? `<span class="hint">${escapeHtml(msg.routeLabel)}</span>` : "";
+    el.innerHTML = `<span class="who">${who}</span>${via}<div class="body">${
       msg.role === "user" || msg.error
         ? escapeHtml(msg.content).replaceAll("\n", "<br>")
         : renderMarkdown(msg.content)
     }</div>`;
+    if (msg.actions && msg.actions.length) {
+      const row = document.createElement("div");
+      row.className = "row-actions";
+      for (const action of msg.actions) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "ghost";
+        button.textContent = action.label;
+        button.addEventListener("click", () => window.OvanAgent && OvanAgent.runAction(action));
+        row.appendChild(button);
+      }
+      el.appendChild(row);
+    }
     box.appendChild(el);
   }
   box.scrollTop = box.scrollHeight;
@@ -383,8 +423,11 @@ function fillProviders(status) {
 function fillHardware(status) {
   const hw = status.hardware;
   if (!hw) return;
-  $("ram-pill").textContent = hw.ram_gb != null ? `${hw.ram_gb} GB RAM` : "RAM ?";
-  $("hardware-blurb").textContent = hw.profile?.blurb || "";
+  const ram = hw.ram_gb != null ? `${hw.ram_gb} GB RAM` : "RAM ?";
+  const vram = hw.vram_gb != null ? `${hw.vram_gb} GB VRAM` : "";
+  $("ram-pill").textContent = vram ? `${ram} · ${vram}` : ram;
+  const gpu = hw.gpu_name ? `${hw.gpu_name}. ` : "";
+  $("hardware-blurb").textContent = `${gpu}${hw.profile?.blurb || ""}`;
   const tips = $("hardware-tips");
   tips.innerHTML = "";
   for (const tip of (hw.tips || []).slice(0, 2)) {
@@ -482,6 +525,26 @@ function fillModels(status) {
 function updateOllamaPill(status) {
   const pill = $("ollama-pill");
   const hint = $("ollama-hint");
+  const setup = $("status-ollama");
+  const installed = status.ollama.installed !== false;
+  if (setup) {
+    if (!installed) {
+      setup.textContent = "Install Ollama";
+      setup.disabled = false;
+      setup.classList.add("needs-setup");
+      setup.dataset.action = "install";
+    } else if (!status.ollama.online) {
+      setup.textContent = "Start Ollama";
+      setup.disabled = false;
+      setup.classList.add("needs-setup");
+      setup.dataset.action = "start";
+    } else {
+      setup.textContent = "Ollama";
+      setup.disabled = true;
+      setup.classList.remove("needs-setup");
+      setup.dataset.action = "";
+    }
+  }
   if (status.ollama.online) {
     pill.textContent = "online";
     pill.className = "pill online";
@@ -492,8 +555,58 @@ function updateOllamaPill(status) {
   } else {
     pill.textContent = "offline";
     pill.className = "pill offline";
-    hint.textContent =
-      "Ollama is offline. Start the Ollama app or run ollama serve, then refresh.";
+    hint.textContent = installed
+      ? "Ollama is offline. Start it from the status bar."
+      : "Ollama is not installed. Install it from the status bar.";
+  }
+}
+
+async function installOllama() {
+  if (state.installing) return;
+  state.installing = true;
+  const status = $("editor-status");
+  const write = (text) => {
+    if (status) status.textContent = text;
+  };
+  write("Checking Ollama…");
+  try {
+    const res = await fetch("/api/runtime/install", { method: "POST" });
+    if (!res.ok || !res.body) {
+      write("Could not start the Ollama installer.");
+      return;
+    }
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split("\n");
+      buffer = lines.pop() || "";
+      for (const line of lines) {
+        if (!line.trim()) continue;
+        let event;
+        try {
+          event = JSON.parse(line);
+        } catch {
+          continue;
+        }
+        if (event.status === "downloading" && event.total) {
+          const pct = Math.min(100, Math.round((event.completed / event.total) * 100));
+          write(`Downloading Ollama… ${pct}%`);
+        } else if (event.status === "launching" || event.status === "waiting") {
+          write(event.message || "Approve the Ollama installer.");
+        } else if (event.status === "ready" || event.status === "already-installed") {
+          write("Ollama is installed.");
+        } else if (event.status === "error") {
+          write(event.error || "Ollama setup failed.");
+        }
+      }
+    }
+    await refreshStatus();
+  } finally {
+    state.installing = false;
   }
 }
 
@@ -528,18 +641,11 @@ async function refreshStatus() {
 async function loadKeys() {
   const res = await fetch("/api/keys");
   const data = await res.json();
-  $("key-openai").placeholder = data.openai_set
-    ? `saved (${data.openai_api_key})`
-    : "sk-…";
-  $("key-anthropic").placeholder = data.anthropic_set
-    ? `saved (${data.anthropic_api_key})`
-    : "sk-ant-…";
-  $("key-google").placeholder = data.google_set
-    ? `saved (${data.google_api_key})`
-    : "AIza…";
-  $("openai-status").textContent = data.openai_set ? "Key on file" : "Not set";
-  $("anthropic-status").textContent = data.anthropic_set ? "Key on file" : "Not set";
-  $("google-status").textContent = data.google_set ? "Key on file" : "Not set";
+  for (const [name, inputId, statusId, , placeholder] of KEY_FIELDS) {
+    const set = Boolean(data[`${name}_set`]);
+    $(inputId).placeholder = set ? `saved (${data[`${name}_api_key`]})` : placeholder;
+    $(statusId).textContent = set ? "Key on file" : "Not set";
+  }
   $("default-model").value = data.default_model || "qwen2.5:7b";
   if (data.hardware_profile) {
     $("hardware-profile").value = data.hardware_profile;
@@ -551,12 +657,10 @@ async function saveKeys() {
     default_model: $("default-model").value.trim() || "qwen2.5:7b",
     hardware_profile: $("hardware-profile").value,
   };
-  const openai = $("key-openai").value.trim();
-  const anthropic = $("key-anthropic").value.trim();
-  const google = $("key-google").value.trim();
-  if (openai) body.openai_api_key = openai;
-  if (anthropic) body.anthropic_api_key = anthropic;
-  if (google) body.google_api_key = google;
+  for (const [, inputId, , field] of KEY_FIELDS) {
+    const value = $(inputId).value.trim();
+    if (value) body[field] = value;
+  }
 
   const res = await fetch("/api/keys", {
     method: "POST",
@@ -564,9 +668,7 @@ async function saveKeys() {
     body: JSON.stringify(body),
   });
   $("save-status").textContent = res.ok ? "Saved." : "Could not save.";
-  $("key-openai").value = "";
-  $("key-anthropic").value = "";
-  $("key-google").value = "";
+  for (const [, inputId] of KEY_FIELDS) $(inputId).value = "";
   await loadKeys();
   await refreshStatus();
 }
@@ -585,6 +687,14 @@ async function pullModel(name) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ model }),
     });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      const detail = data.detail && typeof data.detail === "object" ? data.detail : data;
+      const message = detail.error || detail.detail || "Could not download that model.";
+      const replacement = detail.replacement ? ` Use ${detail.replacement} instead.` : "";
+      log.textContent += `${message}${replacement}\n`;
+      return;
+    }
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
     let buffer = "";
@@ -634,8 +744,9 @@ async function sendChat(event) {
   if (!text) return;
 
   const model = currentModel();
+  const usingAgent = window.OvanAgent && state.mode !== "team";
 
-  if (state.provider === "ollama" && !model) {
+  if (state.provider === "ollama" && !model && !usingAgent) {
     state.messages.push({
       role: "assistant",
       content: "Pull a local model first (e.g. qwen2.5-coder:1.5b or :3b).",
@@ -678,6 +789,8 @@ async function sendChat(event) {
         provider: state.provider,
         model,
         mode: state.mode,
+        ...(usingAgent ? OvanAgent.chatFields() : {}),
+        ...(window.OvanEditor ? { editor: OvanEditor.context(), bot_id: OvanEditor.botId() } : {}),
         messages:
           state.mode === "team"
             ? [{ role: "user", content: text }]
@@ -705,6 +818,19 @@ async function sendChat(event) {
           continue;
         }
 
+        if (data.route && !data.error) {
+          if (!current) {
+            current = { role: "assistant", content: "", routeLabel: "" };
+            state.messages.push(current);
+          }
+          const name = document.body.classList.contains("tier-pro")
+            ? data.route.mode_label
+            : data.route.simple_label || data.route.mode_label;
+          current.routeLabel = `${name} · ${data.route.label}${data.route.notice ? ` · ${data.route.notice}` : ""}`;
+          renderMessages();
+          continue;
+        }
+
         if (data.error) {
           state.messages.push({
             role: "assistant",
@@ -712,6 +838,7 @@ async function sendChat(event) {
             error: true,
             agent: data.agent,
             agent_name: data.agent_name,
+            actions: data.actions || [],
           });
           renderMessages();
           break;
@@ -778,6 +905,21 @@ async function sendChat(event) {
   }
 }
 
+function setExperience(tier, options = {}) {
+  const pro = tier === "pro";
+  document.body.classList.toggle("tier-pro", pro);
+  $("tier-simple").classList.toggle("active", !pro);
+  $("tier-pro").classList.toggle("active", pro);
+  if (options.persist === false) return;
+  fetch("/api/preferences", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ experience_tier: pro ? "pro" : "simple" }),
+  }).catch(() => {});
+}
+
+window.setExperience = setExperience;
+
 function autosize() {
   const el = $("prompt");
   el.style.height = "auto";
@@ -833,6 +975,11 @@ function wire() {
     if (state.conversationId) scheduleSave();
   });
   $("save-keys").addEventListener("click", saveKeys);
+  $("rerun-setup").addEventListener("click", () => {
+    if (window.OvanOnboarding) window.OvanOnboarding.open();
+  });
+  $("tier-simple").addEventListener("click", () => setExperience("simple"));
+  $("tier-pro").addEventListener("click", () => setExperience("pro"));
 
   $("chat-title").addEventListener("change", () => {
     state.title = $("chat-title").value.trim();
@@ -848,7 +995,22 @@ function wire() {
   });
 }
 
+window.setView = setView;
+window.pullModel = pullModel;
+window.installOllama = installOllama;
+const ollamaButton = $("status-ollama");
+if (ollamaButton) {
+  ollamaButton.addEventListener("click", () => {
+    if (ollamaButton.dataset.action === "install") installOllama();
+    else if (ollamaButton.dataset.action === "start" && window.OvanAgent) {
+      OvanAgent.runAction({ id: "start_ollama" });
+    }
+  });
+}
 wire();
+if (new URLSearchParams(location.search).get("app") === "desktop") {
+  setView("editor");
+}
 renderEmpty();
 refreshStatus();
 loadKeys();

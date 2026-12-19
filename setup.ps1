@@ -150,6 +150,7 @@ if ($model) {
 }
 Set-Content -Path ".env" -Value $envText -NoNewline -Encoding utf8
 Write-Host "Hardware profile: $profile"
+Write-Host "The in-app wizard can probe the GPU and create named profiles after launch."
 
 if ($model) {
     Write-Host "Pulling $model..." -ForegroundColor Cyan

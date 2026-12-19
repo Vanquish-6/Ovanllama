@@ -16,4 +16,13 @@ dist/
 build/
 data/conversations/
 data/exports/
+data/preferences.json
+data/projects.json
+data/bots.json
+data/modes.override.json
+data/tuning.json
+data/runtime.json
+data/logs/
+data/installers/
+data/modelfiles/
 !data/.gitkeep

@@ -10,7 +10,7 @@
       href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400&family=IBM+Plex+Mono:wght@400;500&display=swap"
       rel="stylesheet"
     />
-    <link rel="stylesheet" href="/static/styles.css" />
+    <link rel="stylesheet" href="/static/styles.css?v=12" />
   </head>
   <body>
     <div class="app">
@@ -22,6 +22,10 @@
             <p>Local chat, coding &amp; agents</p>
           </div>
         </header>
+        <div class="tier-toggle" role="group" aria-label="Experience">
+          <button type="button" id="tier-simple" class="tier-btn active">Simple</button>
+          <button type="button" id="tier-pro" class="tier-btn">Pro</button>
+        </div>
 
         <section class="panel history-panel">
           <div class="row between">
@@ -84,7 +88,9 @@
         </section>
 
         <nav class="nav">
+          <button type="button" class="nav-btn" data-view="editor">Editor</button>
           <button type="button" class="nav-btn active" data-view="chat">Chat</button>
+          <button type="button" class="nav-btn" data-view="models">Models</button>
           <button type="button" class="nav-btn" data-view="settings">Settings</button>
         </nav>
       </aside>
@@ -112,7 +118,9 @@
               </button>
             </div>
           </div>
+          <div id="chat-stack">
           <div id="messages" class="messages" aria-live="polite"></div>
+          <div id="agent-bar" class="agent-bar"></div>
           <form id="chat-form" class="composer">
             <textarea
               id="prompt"
@@ -124,13 +132,91 @@
               <button type="submit" id="send-btn">Send</button>
             </div>
           </form>
+          </div>
+        </section>
+
+        <section id="view-editor" class="view">
+          <div class="editor-shell">
+            <nav class="activity-bar" aria-label="Activity">
+              <button type="button" id="act-files" class="active" title="Explorer" aria-label="Explorer">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6.5h6l1.5 2H20v9.5H4z"/></svg>
+              </button>
+              <button type="button" id="act-agent" class="active" title="Agent" aria-label="Agent">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 7h12v8H9l-3 3z"/></svg>
+              </button>
+              <span class="activity-spacer"></span>
+              <button type="button" data-view="models" title="Models" aria-label="Models">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5 19.5 8 12 12.5 4.5 8zM4.5 10.5 12 15l7.5-4.5V17L12 21.5 4.5 17z"/></svg>
+              </button>
+              <button type="button" data-view="settings" title="Settings" aria-label="Settings">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 3.5v2.2M12 18.3v2.2M3.5 12h2.2M18.3 12h2.2M5.8 5.8l1.6 1.6M16.6 16.6l1.6 1.6M18.2 5.8l-1.6 1.6M7.4 16.6l-1.6 1.6"/></svg>
+              </button>
+            </nav>
+            <aside class="file-pane" id="file-pane">
+              <div class="explorer-head">
+                <span>Explorer</span>
+                <button type="button" id="open-folder" title="Open Folder" aria-label="Open Folder">
+                  <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10" /></svg>
+                </button>
+              </div>
+              <div id="workspace-name" class="workspace-name">No folder open</div>
+              <select id="project-switch" class="project-switch" aria-label="Project"></select>
+              <div id="project-kind" class="project-kind"></div>
+              <div id="mcp-list" class="side-note"></div>
+              <div id="file-tree" class="file-tree"></div>
+            </aside>
+            <div class="editor-main">
+              <div class="tabstrip">
+                <div id="editor-tab" class="editor-tab" hidden>
+                  <span id="tab-name"></span>
+                  <span id="tab-dirty" class="dirty-dot" hidden></span>
+                </div>
+                <button type="button" id="save-file" class="tab-action" hidden>Save</button>
+              </div>
+              <div id="breadcrumb" class="breadcrumb" hidden></div>
+              <div id="editor-welcome" class="editor-welcome">
+                <div class="welcome-mark" aria-hidden="true"></div>
+                <h2>Ovanllama</h2>
+                <p id="welcome-copy">Open a folder to edit files on this machine.</p>
+                <button type="button" id="welcome-open">Open Folder</button>
+              </div>
+              <div id="monaco" class="monaco-host" hidden></div>
+            </div>
+            <aside class="agent-pane" id="agent-pane">
+              <div class="explorer-head agent-head">
+                <span id="agent-title">Agent</span>
+                <span id="agent-model" class="agent-model"></span>
+              </div>
+              <div id="agent-context" class="agent-context"></div>
+              <div class="routine-bar">
+                <span>Bots</span>
+                <button type="button" id="new-bot">New</button>
+              </div>
+              <div id="bot-list" class="bot-list"></div>
+              <div class="routine-bar">
+                <span id="routine-label">Folder routines</span>
+                <button type="button" id="save-routine">Save</button>
+              </div>
+              <div id="routine-list" class="routine-list"></div>
+              <div id="editor-agent"></div>
+            </aside>
+            <footer class="statusline">
+              <span id="editor-status">Ready</span>
+              <span id="status-project"></span>
+              <span id="status-branch"></span>
+              <span id="status-index"></span>
+              <span class="status-spacer"></span>
+              <span id="status-lang"></span>
+              <button type="button" id="status-ollama">Ollama</button>
+            </footer>
+          </div>
         </section>
 
         <section id="view-settings" class="view">
           <div class="settings">
             <h2>Settings</h2>
             <p class="lede">
-              Optional cloud provider keys for OpenAI, Anthropic, and Gemini.
+              Optional cloud keys for OpenAI, Anthropic, Gemini, DeepSeek, Z.ai, and OpenRouter.
               Stored only in the local <code>.env</code> file. Conversations are saved under
               <code>data/conversations/</code>.
             </p>
@@ -157,6 +243,21 @@
               <input id="key-google" type="password" placeholder="AIza…" autocomplete="off" />
               <span id="google-status" class="hint"></span>
             </label>
+            <label>
+              DeepSeek
+              <input id="key-deepseek" type="password" placeholder="sk-…" autocomplete="off" />
+              <span id="deepseek-status" class="hint"></span>
+            </label>
+            <label>
+              Z.ai
+              <input id="key-zai" type="password" placeholder="key" autocomplete="off" />
+              <span id="zai-status" class="hint"></span>
+            </label>
+            <label>
+              OpenRouter
+              <input id="key-openrouter" type="password" placeholder="sk-or-…" autocomplete="off" />
+              <span id="openrouter-status" class="hint"></span>
+            </label>
 
             <label>
               Default local model
@@ -165,12 +266,46 @@
 
             <div class="settings-actions">
               <button type="button" id="save-keys">Save</button>
+              <button type="button" id="rerun-setup" class="ghost">Run setup wizard</button>
               <span id="save-status" class="hint"></span>
             </div>
           </div>
         </section>
+
+        <section id="view-models" class="view">
+          <div class="models-page">
+            <header class="models-head">
+              <div>
+                <h2>Models</h2>
+                <p class="lede">What this PC can run, and the named profiles Ovanllama creates from those models.</p>
+              </div>
+              <button type="button" id="models-refresh" class="ghost">Refresh</button>
+            </header>
+            <div id="pc-card" class="pc-card"></div>
+            <section class="models-block">
+              <h3>Ollama runtime</h3>
+              <p class="hint">Flash Attention and the KV cache are read when Ollama starts. The managed copy uses port 11435 and leaves the tray app alone.</p>
+              <div id="runtime-panel"></div>
+            </section>
+            <section class="models-block">
+              <h3>Profiles</h3>
+              <div id="profile-list" class="stack"></div>
+            </section>
+            <section class="models-block">
+              <h3>Loaded now</h3>
+              <div id="ps-list" class="stack"></div>
+            </section>
+            <pre id="models-log" class="pull-log" hidden></pre>
+          </div>
+        </section>
       </main>
     </div>
-    <script src="/static/app.js"></script>
+    <div id="onboarding" class="onboarding" hidden></div>
+    <script src="/static/app.js?v=9"></script>
+    <script src="/static/vendor/monaco/vs/loader.js"></script>
+    <script src="/static/agent.js?v=7"></script>
+    <script src="/static/editor.js?v=9"></script>
+    <script src="/static/models.js?v=2"></script>
+    <script src="/static/onboarding.js"></script>
   </body>
 </html>

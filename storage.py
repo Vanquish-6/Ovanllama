@@ -9,7 +9,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-ROOT = Path(__file__).resolve().parent
+from ovanllama.paths import user_root
+
+ROOT = user_root()
 DATA_DIR = ROOT / "data"
 CONV_DIR = DATA_DIR / "conversations"
 EXPORT_DIR = DATA_DIR / "exports"
